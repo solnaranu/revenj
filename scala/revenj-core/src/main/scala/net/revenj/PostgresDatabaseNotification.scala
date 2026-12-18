@@ -49,18 +49,20 @@ private [revenj] class PostgresDatabaseNotification(
     } else 1000
   }
 
+  // Removed again in close(): a registered hook keeps this instance (and everything reachable from it, e.g. the
+  // subscribers of its notifications and system state) alive until the JVM exits.
+  private val shutdownHook = new Thread(new Runnable {
+    override def run(): Unit = isClosed = true
+  })
+
   if ("disabled" == properties.getProperty("revenj.notifications.status")) {
     isClosed = true
   } else if ("polling" == properties.getProperty("revenj.notifications.type")) {
     setupPolling()
-    Runtime.getRuntime.addShutdownHook(new Thread(new Runnable {
-      override def run(): Unit = isClosed = true
-    }))
+    Runtime.getRuntime.addShutdownHook(shutdownHook)
   } else {
     setupListening()
-    Runtime.getRuntime.addShutdownHook(new Thread(new Runnable {
-      override def run(): Unit = isClosed = true
-    }))
+    Runtime.getRuntime.addShutdownHook(shutdownHook)
   }
 
   private def setupPolling(): Boolean = {
@@ -422,6 +424,11 @@ Either disable notifications (revenj.notifications.status=disabled), change it t
 
   def close(): Unit = {
     isClosed = true
+    try {
+      Runtime.getRuntime.removeShutdownHook(shutdownHook) // no-op (false) if it was never registered
+    } catch {
+      case _: IllegalStateException => // JVM is already shutting down
+    }
     currentStream match {
       case Some(stream) => closeStream(stream)
       case _ =>
